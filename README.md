@@ -21,7 +21,8 @@ python cc_injected.py --rules          # sentences about whose rules win
 python cc_injected.py --all --days 7   # every session, subagents included
 ```
 
-A new, empty project with one short prompt, resumed once (Claude Code 2.1.354):
+A new, empty project with one short prompt, resumed once (Claude Code 2.1.354).
+Your rows and sizes will differ: they depend on your skills, agents, MCP servers and settings.
 
 ```text
 type                   from         times  chars  first at  starts with
@@ -85,7 +86,7 @@ This was one to three short sessions per row. I checked the text sent, not wheth
 
 ## Tests
 
-`python -m unittest` (Linux, macOS and Windows; Python 3.10 and 3.13).
+`python -m unittest` (Linux and Windows on Python 3.10 and 3.13; macOS on 3.13).
 
 ## Related
 
