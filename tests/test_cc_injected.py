@@ -46,6 +46,30 @@ class Base(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
 
+class SessionJson(Base):
+    def test_json_groups_in_size_order_without_message_text(self):
+        self.write("p/abc.jsonl", [
+            row("date", "Today"),
+            row("instructions", "private" * 200, uuid="one"),
+            row("instructions", "test", uuid="two", timestamp="2026-12-24T12:00:00.000Z"),
+        ])
+        code, out, err = self.run_main("abc", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("private", out)
+        self.assertEqual(json.loads(out), [
+            {"type": "instructions", "from": "your files", "times": 2,
+             "chars": 1404, "first_at": "2026-12-24T11:33:38.890Z"},
+            {"type": "date", "from": cc.source("date"), "times": 1,
+             "chars": 5, "first_at": "2026-12-24T11:33:38.890Z"},
+        ])
+
+    def test_json_rejects_other_views(self):
+        for flags in (["--all"], ["--show", "date"], ["--rules"]):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as error:
+                self.run_main("--json", *flags)
+            self.assertEqual(error.exception.code, 2)
+
+
 class Reading(Base):
     def test_only_text_the_model_received_counts(self):
         path = self.write("p/s.jsonl", [

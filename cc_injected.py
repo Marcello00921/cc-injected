@@ -226,12 +226,15 @@ def span(items: list) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Show what Claude Code injected into your session.")
     parser.add_argument("session", nargs="?", help="transcript path or session id (default: newest session of this folder)")
+    parser.add_argument("--json", action="store_true", help="print single-session statistics without message text")
     parser.add_argument("--show", metavar="TYPE", help="print the full text of one type")
     parser.add_argument("--rules", action="store_true", help="print the sentences about CLAUDE.md, precedence and overrides")
     parser.add_argument("--all", action="store_true", help="read every session, subagents included")
     parser.add_argument("--days", type=float, default=7, help="with --all: transcripts changed in the last N days, 0 = no limit (default 7)")
     parser.add_argument("--root", type=Path, help="projects folder (default: ~/.claude/projects)")
     args = parser.parse_args(argv)
+    if args.json and (args.all or args.rules or args.show is not None):
+        parser.error("--json cannot be combined with --all, --show or --rules")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = args.root or default_root()
@@ -252,7 +255,13 @@ def main(argv=None) -> int:
         print("no injected text stored in " + (paths[0] if len(paths) == 1 else f"{len(paths)} transcripts"), file=sys.stderr)
         return 1
 
-    if args.show:
+    if args.json:
+        print(json.dumps([
+            {"type": kind, "from": items[0]["source"], "times": len(items),
+             "chars": sum(len(m["text"]) for m in items), "first_at": items[0]["time"]}
+            for kind, items in by_size(group(messages))
+        ]))
+    elif args.show:
         chosen = [m for m in messages if m["kind"] == args.show]
         if not chosen:
             print(f"no {args.show} here; types: {', '.join(sorted(group(messages)))}", file=sys.stderr)
