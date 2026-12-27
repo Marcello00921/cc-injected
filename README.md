@@ -16,6 +16,7 @@ One Python file, standard library only. It sends nothing and writes nothing.
 curl -O https://raw.githubusercontent.com/Marcello00921/cc-injected/main/cc_injected.py
 python cc_injected.py                  # newest session of this folder
 python cc_injected.py SESSION_ID       # another session (the start of the id is enough)
+python cc_injected.py SESSION_ID --json  # single-session statistics without message text
 python cc_injected.py --show TYPE      # full text of one type
 python cc_injected.py --rules          # sentences about whose rules win
 python cc_injected.py --all --days 7   # every session, subagents included
