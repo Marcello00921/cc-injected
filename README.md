@@ -74,6 +74,23 @@ So if your project needs its own trailer, put it in the setting as well as in `C
 
 This was one to three short sessions per row. I checked the text sent, not whether the model obeyed it.
 
+## What fills a long session?
+
+`window_share.py` counts the text that came into the window since the last compaction, by kind:
+tool output, background task notices, your messages, each type of reminder. It also counts exact
+repeats, and the tasks that sent more than one notice.
+
+```bash
+curl -O https://raw.githubusercontent.com/Marcello00921/cc-injected/main/window_share.py
+python window_share.py SESSION.jsonl          # since the last compaction
+python window_share.py SESSION.jsonl --all    # every stretch between compactions
+```
+
+It prints counts, never the text. It skips transcript records that were not sent as messages: an
+attachment row counts only if it has a `rendered` field. Shares are by character, images are not
+sized, and what the model wrote is given apart, in tokens. It was written for
+[anthropics/claude-code#120740](https://github.com/anthropics/claude-code/issues/120740).
+
 ## Limits
 
 - It shows what the transcript stores as injected text. The base system prompt and the tool
