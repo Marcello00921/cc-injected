@@ -77,8 +77,9 @@ This was one to three short sessions per row. I checked the text sent, not wheth
 ## What fills a long session?
 
 `window_share.py` counts the text that came into the window since the last compaction, by kind:
-tool output, background task notices, your messages, each type of reminder. It also counts exact
-repeats, and the tasks that sent more than one notice.
+tool output, background task notices, your messages, each type of reminder. Reminders that come
+inside a user row are a kind apart, and so are notices with no task id: hook feedback arrives as
+one of each. It also counts exact repeats, and the tasks that sent more than one notice.
 
 ```bash
 curl -O https://raw.githubusercontent.com/Marcello00921/cc-injected/main/window_share.py
@@ -86,10 +87,19 @@ python window_share.py SESSION.jsonl          # since the last compaction
 python window_share.py SESSION.jsonl --all    # every stretch between compactions
 ```
 
-It prints counts, never the text. It skips transcript records that were not sent as messages: an
-attachment row counts only if it has a `rendered` field. Shares are by character, images are not
-sized, and what the model wrote is given apart, in tokens. It was written for
-[anthropics/claude-code#120740](https://github.com/anthropics/claude-code/issues/120740).
+It prints counts, never the text. Shares are by character, images are not sized, and what the
+model wrote is given apart, in tokens. What to know before you compare numbers:
+
+- **It starts at the first reply after each compaction.** The count goes back to zero there, so what
+  loads before that reply (skills, instructions, tool lists) is not in the shares.
+- **Attachment rows count by their `rendered` field.** Rows with no `rendered` field are listed at the
+  end and not counted. That does not prove they were not sent. Queued messages with images have no
+  `rendered` and were sent, so the script counts those from their `prompt`. In the one long session I
+  compared with the request records it keeps, I found no other type in that situation.
+- **A reminder inside a tool result stays with the tool output.** In a user row it is split off only at
+  the start or end of the text, so a message that ends with a quoted reminder is counted as one.
+
+It was written for [anthropics/claude-code#120740](https://github.com/anthropics/claude-code/issues/120740).
 
 ## Limits
 

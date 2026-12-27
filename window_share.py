@@ -7,11 +7,18 @@
 
 Reads the transcript, prints counts, sends nothing, writes nothing. Standard library only.
 
-What counts as "in the window":
-  user rows        message.content (never toolUseResult, which is a second copy for the UI)
-  attachment rows  the `rendered` field, the text the model was sent. No `rendered`, no message:
-                   that leaves out prompt_snapshot and deferred_tools_record.
+What is counted:
+  user rows        message.content (never toolUseResult, which is a second copy for the UI).
+                   A <system-reminder> at the start or end of a row's own text is a kind apart;
+                   one inside a tool result stays with the tool output.
+  attachment rows  the `rendered` field, which holds the text the model was sent.
+                   A row with no `rendered` is listed but not counted. That does not prove it was
+                   not sent: queued messages with images have none and are sent, so those are
+                   counted from their `prompt`.
   the model        output_tokens of each response, as reported by the API
+
+What is not: anything before the first reply after each compaction. The count goes back to zero
+there, so the skills, instructions and tool lists that load first are left out.
 """
 import argparse
 import collections
@@ -23,6 +30,10 @@ import sys
 TAG = re.compile(r"</?system-reminder>\n?")
 TASK = re.compile(r"<task-id>([^<]+)</task-id>")
 NOTICE = "background task notices"
+NO_TASK = "notices with no task id"
+REMINDER = "reminders in user rows"
+OPEN, CLOSE = "<system-reminder>", "</system-reminder>"
+ESCAPED = "&lt;/system-reminder&gt;"    # how a queued row closes a reminder inside another one
 
 
 def texts(content):
@@ -44,9 +55,34 @@ def texts(content):
     return out, images
 
 
+def split_reminders(text):
+    """(text without them, reminders) for the reminders at either end of a text.
+
+    One in the middle stays: it is more likely a quote than something Claude Code added.
+    """
+    text, found = text.strip(), []
+    while text.startswith(OPEN) and CLOSE in text:
+        cut = text.index(CLOSE) + len(CLOSE)
+        found.append(text[:cut])
+        text = text[cut:].strip()
+    while text.endswith((CLOSE, ESCAPED)) and OPEN in text:
+        cut = text.rindex(OPEN)
+        found.append(text[cut:].replace(ESCAPED, CLOSE))
+        text = text[:cut].strip()
+    return text, found
+
+
+def unwrap(text):
+    """A `rendered` text without the reminder tags around all of it."""
+    text = text.strip()
+    if text.startswith(OPEN) and text.endswith(CLOSE):
+        text = text[len(OPEN):-len(CLOSE)]
+    return text
+
+
 def new_window(start):
     return {"start": start, "end": None, "version": None, "kinds": {}, "seen": set(), "tasks": {},
-            "images": 0, "first": None, "last": None, "output": 0, "replies": set(), "skipped": collections.Counter()}
+            "images": 0, "first": None, "last": None, "output": 0, "replies": set(), "no_rendered": collections.Counter()}
 
 
 def add(w, kind, text):
@@ -64,6 +100,17 @@ def add(w, kind, text):
     if kind == NOTICE:
         for task in TASK.findall(text)[:1]:
             w["tasks"].setdefault(task, []).append(len(text))
+
+
+def add_spoken(w, kind, text):
+    """Text that came as a user turn: reminders apart, then a notice or `kind`."""
+    text, reminders = split_reminders(text)
+    for reminder in reminders:
+        add(w, REMINDER, reminder)
+    if "<task-notification>" in text[:3000]:
+        # Hook feedback comes in the same envelope, with no task in it.
+        kind = NOTICE if TASK.search(text) else NO_TASK
+    add(w, kind, text)
 
 
 def windows(path):
@@ -95,7 +142,7 @@ def windows(path):
                         # What is in this first request came before the growth we measure.
                         w["first"] = total
                         w["kinds"], w["images"], w["tasks"] = {}, 0, {}
-                        w["skipped"].clear()
+                        w["no_rendered"].clear()
                     w["last"] = total
                     if message.get("id") not in w["replies"]:
                         w["replies"].add(message.get("id"))
@@ -103,33 +150,30 @@ def windows(path):
                         w["output"] += w["pending"]
             elif kind == "user":
                 content = row["message"].get("content")
-                parts, images = texts(content)
-                w["images"] += images
                 origin = row.get("origin") if isinstance(row.get("origin"), dict) else {}
-                tool = isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
-                for part in parts:
-                    if tool:
-                        name = "tool output"
-                    elif "<task-notification>" in part[:3000]:
-                        name = NOTICE
-                    elif origin.get("kind") == "human":
-                        name = "the human"
-                    else:
-                        name = "other user rows"
-                    add(w, name, part)
-            elif kind == "attachment":
-                name = str((row.get("attachment") or {}).get("type"))
-                if not row.get("rendered"):
-                    w["skipped"][name] += 1
-                    continue
-                for item in row["rendered"]:
-                    parts, images = texts(item.get("content") if isinstance(item, dict) else None)
+                for block in content if isinstance(content, list) else [content]:
+                    parts, images = texts([block] if isinstance(block, dict) else block)
                     w["images"] += images
                     for part in parts:
-                        label = name
+                        if isinstance(block, dict) and block.get("type") == "tool_result":
+                            add(w, "tool output", part)
+                        else:
+                            add_spoken(w, "the human" if origin.get("kind") == "human" else "other user rows", part)
+            elif kind == "attachment":
+                name = str((row.get("attachment") or {}).get("type"))
+                bodies = [i.get("content") for i in row.get("rendered") or [] if isinstance(i, dict)]
+                if not row.get("rendered"):
+                    w["no_rendered"][name] += 1
+                    if name == "queued_command":
+                        bodies = [row["attachment"].get("prompt")]
+                for body in bodies:
+                    parts, images = texts(body)
+                    w["images"] += images
+                    for part in parts:
                         if name == "queued_command":
-                            label = NOTICE if "<task-notification>" in part[:3000] else "the human"
-                        add(w, label, part)
+                            add_spoken(w, "the human", unwrap(part))
+                        else:
+                            add(w, name, part)
     yield w
 
 
@@ -139,7 +183,7 @@ def summary(w):
     chars = sum(k["chars"] for k in w["kinds"].values())
     late = [sum(sizes[:-1]) for sizes in w["tasks"].values() if len(sizes) > 1]
     return {"start": w["start"], "end": w["end"], "version": w["version"], "tokens_grown": grown, "tokens_model": output,
-            "chars": chars, "images": w["images"], "requests": len(w["replies"]), "kinds": w["kinds"], "skipped": dict(w["skipped"]),
+            "chars": chars, "images": w["images"], "requests": len(w["replies"]), "kinds": w["kinds"], "no_rendered": dict(w["no_rendered"]),
             "tasks": len(w["tasks"]), "tasks_repeated": len(late), "early_notice_chars": sum(late)}
 
 
@@ -152,8 +196,10 @@ def show(s):
     if s["tasks"]:
         print(f"\n{s['tasks']} background tasks sent notices; {s['tasks_repeated']} sent more than one, "
               f"and the notices before the last add {s['early_notice_chars']:,} characters")
-    if s["skipped"]:
-        print("in the transcript, not sent as messages: " + ", ".join(f"{k} {v}" for k, v in sorted(s["skipped"].items())))
+    if s["no_rendered"]:
+        print("no `rendered` field, not counted unless noted: " + ", ".join(
+            f"{k} {v}" + (" (counted from the prompt)" if k == "queued_command" else "") for k, v in sorted(s["no_rendered"].items())))
+    print("left out: what loaded before the first reply of this stretch (skills, instructions, tool lists)")
 
 
 def main():

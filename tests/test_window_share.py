@@ -1,4 +1,4 @@
-import json, tempfile, os, unittest
+import contextlib, io, json, tempfile, os, unittest
 import window_share as ws
 def u(i, content, **k): return dict(type="user", uuid=i, version="2.1.358", message={"role": "user", "content": content}, **k)
 def a(i, mid, total, out): return dict(type="assistant", uuid=i, message={"id": mid, "content": [], "usage": {"input_tokens": 1, "cache_read_input_tokens": total - 1, "output_tokens": out}})
@@ -6,6 +6,7 @@ def at(i, kind, text=None, **k):
     r = dict(type="attachment", uuid=i, attachment={"type": kind, "content": "x" * 999}, **k)
     if text is not None: r["rendered"] = [{"content": f"<system-reminder>\n{text}\n</system-reminder>"}]
     return r
+R = "<system-reminder>\n%s\n</system-reminder>"
 N = "<task-notification>\n<task-id>t1</task-id>\n%s"
 ROWS = [u("0", "before the first request"), a("1", "m1", 1000, 10), a("2", "m1", 1000, 10),
         u("3", [{"type": "tool_result", "content": [{"type": "text", "text": "abcde"}, {"type": "image"}]}], toolUseResult={"stdout": "y" * 500}),
@@ -25,11 +26,39 @@ class T(unittest.TestCase):
         self.assertEqual((k["tool output"]["chars"], s["images"]), (5, 1))
         self.assertEqual((k["date"]["count"], k["date"]["repeats"], k["date"]["chars"]), (2, 1, 8))
         self.assertEqual(k["the human"]["count"], 1)
-        self.assertEqual(s["skipped"], {"prompt_snapshot": 1})
+        self.assertEqual(s["no_rendered"], {"prompt_snapshot": 1})
         self.assertEqual((s["tokens_grown"], s["tokens_model"]), (500, 10))
         self.assertEqual((s["tasks"], s["tasks_repeated"], s["early_notice_chars"]), (1, 1, len(N % "waiting")))
     def test_compaction_starts_a_new_window(self):
         cut = dict(type="system", subtype="compact_boundary", uuid="c", timestamp="T")
         one, two = self.run_rows(ROWS + [cut, u("20", "summary", isCompactSummary=True), a("21", "m3", 300, 5), u("22", "hi", origin={"kind": "human"}), a("23", "m4", 320, 5)])
         self.assertEqual((one["end"], two["start"], two["tokens_grown"], two["chars"]), ("T", "T", 20, 2))
+    def after_first(self, *rows):
+        return self.run_rows([a("1", "m1", 1000, 10), *rows, a("z", "m2", 1500, 40)])[0]
+    def counts(self, s): return {n: (k["count"], k["chars"]) for n, k in s["kinds"].items()}
+    def test_queued_message_with_image_has_no_rendered_but_counts(self):
+        q = dict(type="attachment", uuid="q", attachment={"type": "queued_command", "prompt": [{"type": "image"}, {"type": "text", "text": "look"}]})
+        s = self.after_first(q, at("h", "hook_success"))
+        self.assertEqual((self.counts(s), s["images"]), ({"the human": (1, 4)}, 1))
+        self.assertEqual(s["no_rendered"], {"queued_command": 1, "hook_success": 1})
+    def test_output_states_the_limits(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): ws.show(self.after_first(at("h", "hook_success")))
+        self.assertNotIn("not sent", out.getvalue())
+        self.assertIn("no `rendered` field, not counted unless noted: hook_success 1", out.getvalue())
+        self.assertIn("left out: what loaded before the first reply", out.getvalue())
+    def test_reminders_in_user_rows_are_apart(self):
+        s = self.after_first(u("1a", R % "one"), u("1b", R % "two" + "\nhello", origin={"kind": "human"}),
+                             u("1c", N % "done" + "\n" + R % "hook"),
+                             u("1d", [{"type": "tool_result", "content": "abc"}, {"type": "text", "text": R % "four"}]))
+        self.assertEqual(self.counts(s), {ws.REMINDER: (4, 14), "the human": (1, 5), ws.NOTICE: (1, len(N % "done")), "tool output": (1, 3)})
+    def test_a_quoted_or_tool_result_reminder_stays(self):
+        quote = "a " + R % "q" + " b"
+        s = self.after_first(u("1a", quote, origin={"kind": "human"}), u("1b", [{"type": "tool_result", "content": R % "tool"}]))
+        self.assertEqual(self.counts(s), {"the human": (1, 6), "tool output": (1, 4)})
+    def test_hook_feedback_is_not_a_task_notice(self):
+        envelope = "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>"
+        s = self.after_first(u("1a", envelope + "\n" + R % "why"), at("1b", "queued_command", envelope + "\n<system-reminder>\nwhy\n&lt;/system-reminder&gt;"))
+        self.assertEqual(self.counts(s), {ws.NO_TASK: (2, 2 * len(envelope)), ws.REMINDER: (2, 6)})
+        self.assertEqual(s["tasks"], 0)
 if __name__ == "__main__": unittest.main()
