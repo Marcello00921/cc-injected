@@ -63,8 +63,23 @@ class SessionJson(Base):
              "chars": 5, "first_at": "2026-12-24T11:33:38.890Z"},
         ])
 
+    def test_all_json_counts_transcripts_but_not_repeated_messages(self):
+        repeated = row("date", "Today", "1", "2.1.9")
+        self.write("p/a.jsonl", [repeated, row("instructions", "private" * 200, "2", "2.1.8")])
+        self.write("p/b.jsonl", [repeated, row("date", "Yesterday", "3", "2.1.10")])
+
+        code, out, err = self.run_main("--all", "--days", "0", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("private", out)
+        self.assertEqual(json.loads(out), [
+            {"type": "instructions", "from": "your files", "transcripts": 1, "times": 1,
+             "chars_median": 1400, "chars_total": 1400, "first_version": "2.1.8", "last_version": "2.1.8"},
+            {"type": "date", "from": "Claude Code", "transcripts": 2, "times": 2,
+             "chars_median": 7, "chars_total": 14, "first_version": "2.1.9", "last_version": "2.1.10"},
+        ])
+
     def test_json_rejects_other_views(self):
-        for flags in (["--all"], ["--show", "date"], ["--rules"]):
+        for flags in (["--show", "date"], ["--rules"], ["--all", "--show", "date"], ["--all", "--rules"]):
             with self.subTest(flags=flags), self.assertRaises(SystemExit) as error:
                 self.run_main("--json", *flags)
             self.assertEqual(error.exception.code, 2)

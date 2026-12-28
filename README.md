@@ -20,7 +20,14 @@ python cc_injected.py SESSION_ID --json  # single-session statistics without mes
 python cc_injected.py --show TYPE      # full text of one type
 python cc_injected.py --rules          # sentences about whose rules win
 python cc_injected.py --all --days 7   # every session, subagents included
+python cc_injected.py --all --days 7 --json  # the same rows as a JSON array
 ```
+
+With `--all --json`, each row gives `type`, `from`, `transcripts`, `times`, `chars_median`,
+`chars_total`, `first_version` and `last_version`. Counts and character sizes are numbers.
+The median is rounded to whole characters, just as in the table. If two transcripts share a
+message ID, both count toward `transcripts` but the message counts only once toward `times`.
+Neither JSON view includes message text.
 
 A new, empty project with one short prompt, resumed once (Claude Code 2.1.354).
 Your rows and sizes will differ: they depend on your skills, agents, MCP servers and settings.
