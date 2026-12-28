@@ -174,7 +174,7 @@ def session_table(messages: list) -> str:
     return table(lines, {0, 1, 5})
 
 
-def all_table(per_file: list) -> str:
+def all_rows(per_file: list) -> list:
     """One row per type over many transcripts. Resumed and forked sessions repeat rows: count each id once."""
     seen, groups, files = set(), {}, {}
     for number, messages in enumerate(per_file):
@@ -184,13 +184,25 @@ def all_table(per_file: list) -> str:
                 continue
             seen.add(m["id"])
             groups.setdefault(m["kind"], []).append(m)
-    lines = [("type", "from", "transcripts", "times", "chars med", "chars total", "versions")]
+    rows = []
     for kind, items in by_size(groups):
         sizes = [len(m["text"]) for m in items]
         versions = sorted({m["version"] for m in items}, key=version_key)
+        rows.append({
+            "type": kind, "from": items[0]["source"], "transcripts": len(files[kind]), "times": len(items),
+            "chars_median": round(statistics.median(sizes)), "chars_total": sum(sizes),
+            "first_version": versions[0], "last_version": versions[-1],
+        })
+    return rows
+
+
+def all_table(per_file: list) -> str:
+    lines = [("type", "from", "transcripts", "times", "chars med", "chars total", "versions")]
+    for row in all_rows(per_file):
+        first, last = row["first_version"], row["last_version"]
         lines.append((
-            kind, items[0]["source"], str(len(files[kind])), str(len(items)), f"{statistics.median(sizes):,.0f}",
-            f"{sum(sizes):,}", versions[0] if len(versions) == 1 else f"{versions[0]} to {versions[-1]}",
+            row["type"], row["from"], str(row["transcripts"]), str(row["times"]),
+            f"{row['chars_median']:,}", f"{row['chars_total']:,}", first if first == last else f"{first} to {last}",
         ))
     return table(lines, {0, 1, 6})
 
@@ -226,15 +238,15 @@ def span(items: list) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Show what Claude Code injected into your session.")
     parser.add_argument("session", nargs="?", help="transcript path or session id (default: newest session of this folder)")
-    parser.add_argument("--json", action="store_true", help="print single-session statistics without message text")
+    parser.add_argument("--json", action="store_true", help="print statistics without message text for one session or --all")
     parser.add_argument("--show", metavar="TYPE", help="print the full text of one type")
     parser.add_argument("--rules", action="store_true", help="print the sentences about CLAUDE.md, precedence and overrides")
     parser.add_argument("--all", action="store_true", help="read every session, subagents included")
     parser.add_argument("--days", type=float, default=7, help="with --all: transcripts changed in the last N days, 0 = no limit (default 7)")
     parser.add_argument("--root", type=Path, help="projects folder (default: ~/.claude/projects)")
     args = parser.parse_args(argv)
-    if args.json and (args.all or args.rules or args.show is not None):
-        parser.error("--json cannot be combined with --all, --show or --rules")
+    if args.json and (args.rules or args.show is not None):
+        parser.error("--json cannot be combined with --show or --rules")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     root = args.root or default_root()
@@ -255,7 +267,9 @@ def main(argv=None) -> int:
         print("no injected text stored in " + (paths[0] if len(paths) == 1 else f"{len(paths)} transcripts"), file=sys.stderr)
         return 1
 
-    if args.json:
+    if args.json and args.all:
+        print(json.dumps(all_rows(per_file)))
+    elif args.json:
         print(json.dumps([
             {"type": kind, "from": items[0]["source"], "times": len(items),
              "chars": sum(len(m["text"]) for m in items), "first_at": items[0]["time"]}
