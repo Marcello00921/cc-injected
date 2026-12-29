@@ -1,4 +1,4 @@
-import contextlib, io, json, tempfile, os, unittest
+import contextlib, io, json, tempfile, os, unittest, unittest.mock
 import window_share as ws
 def u(i, content, **k): return dict(type="user", uuid=i, version="2.1.358", message={"role": "user", "content": content}, **k)
 def a(i, mid, total, out): return dict(type="assistant", uuid=i, message={"id": mid, "content": [], "usage": {"input_tokens": 1, "cache_read_input_tokens": total - 1, "output_tokens": out}})
@@ -61,4 +61,19 @@ class T(unittest.TestCase):
         s = self.after_first(u("1a", envelope + "\n" + R % "why"), at("1b", "queued_command", envelope + "\n<system-reminder>\nwhy\n&lt;/system-reminder&gt;"))
         self.assertEqual(self.counts(s), {ws.NO_TASK: (2, 2 * len(envelope)), ws.REMINDER: (2, 6)})
         self.assertEqual(s["tasks"], 0)
+    def test_session_by_id_by_folder_or_by_path(self):
+        with tempfile.TemporaryDirectory() as home, unittest.mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=home):
+            folder = os.path.join(home, "projects", "-work-my-app"); os.makedirs(folder)
+            paths = [os.path.join(folder, n + ".jsonl") for n in ("aaaa1111", "bbbb2222")]
+            for i, p in enumerate(paths):
+                with open(p, "w", encoding="utf-8") as f: f.write(json.dumps(a("1", "m1", 1000, 10), separators=(",", ":")))
+                os.utime(p, (1000 + i, 1000 + i))
+            pick = lambda *k: str(ws.pick_session(*k))
+            self.assertEqual(pick("aaaa", "/"), paths[0])
+            self.assertEqual(pick(None, "/work/my.app"), paths[1])
+            self.assertEqual(pick(paths[0], "/"), paths[0])
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(ws.main(["SESSION.jsonl"]), 2)
+            self.assertEqual(err.getvalue(), "no such session: SESSION.jsonl\n")
 if __name__ == "__main__": unittest.main()

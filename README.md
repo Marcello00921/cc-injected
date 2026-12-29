@@ -23,6 +23,9 @@ python cc_injected.py --all --days 7   # every session, subagents included
 python cc_injected.py --all --days 7 --json  # the same rows as a JSON array
 ```
 
+On Windows PowerShell type `curl.exe` instead of `curl`. If your system only has `python3`, use that name.
+A folder where you have not used Claude Code yet has no session to show: run it where you work, or use `--all`.
+
 With `--all --json`, each row gives `type`, `from`, `transcripts`, `times`, `chars_median`,
 `chars_total`, `first_version` and `last_version`. Counts and character sizes are numbers.
 The median is rounded to whole characters, just as in the table. If two transcripts share a
@@ -91,8 +94,9 @@ one of each. It also counts exact repeats, and the tasks that sent more than one
 
 ```bash
 curl -O https://raw.githubusercontent.com/Marcello00921/cc-injected/main/window_share.py
-python window_share.py SESSION.jsonl          # since the last compaction
-python window_share.py SESSION.jsonl --all    # every stretch between compactions
+python window_share.py                    # newest session of this folder, since its last compaction
+python window_share.py SESSION_ID         # another session (the start of the id, or a path)
+python window_share.py SESSION_ID --all   # every stretch between compactions
 ```
 
 It prints counts, never the text. Shares are by character, images are not sized, and what the

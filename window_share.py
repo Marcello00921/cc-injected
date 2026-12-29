@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """What fills a long Claude Code session: the text that came into the window, by kind.
 
-    python window_share.py SESSION.jsonl          # since the last compaction
-    python window_share.py SESSION.jsonl --all    # every stretch between two compactions
-    python window_share.py SESSION.jsonl --json   # numbers only
+    python window_share.py                    # newest session of this folder, since its last compaction
+    python window_share.py SESSION_ID         # another session (the start of the id, or a path)
+    python window_share.py SESSION_ID --all   # every stretch between two compactions
+    python window_share.py SESSION_ID --json  # numbers only
 
 Reads the transcript, prints counts, sends nothing, writes nothing. Standard library only.
 
@@ -24,6 +25,8 @@ import argparse
 import collections
 import hashlib
 import json
+import os
+import pathlib
 import re
 import sys
 
@@ -202,15 +205,33 @@ def show(s):
     print("left out: what loaded before the first reply of this stretch (skills, instructions, tool lists)")
 
 
-def main():
+def pick_session(wanted, cwd):
+    """A transcript by path or id; by default the newest session of this folder."""
+    if wanted and os.path.isfile(wanted):
+        return wanted
+    root = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "projects"
+    if wanted:
+        found = (p for p in root.glob("*/*.jsonl") if p.name.startswith(wanted))
+    else:
+        found = (root / re.sub(r"[^A-Za-z0-9]", "-", cwd)).glob("*.jsonl")
+    return max(found, key=os.path.getmtime, default=None)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="What fills a long Claude Code session, by kind.")
-    parser.add_argument("session")
+    parser.add_argument("session", nargs="?", help="session id (its start is enough) or transcript path; "
+                                                   "default: the newest session of this folder")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    found = [summary(w) for w in windows(args.session)]
+    session = pick_session(args.session, os.getcwd())
+    if not session:
+        print(f"no such session: {args.session}" if args.session else
+              "no session for this folder; pass a session id or the path of a transcript", file=sys.stderr)
+        return 2
+    found = [summary(w) for w in windows(session)]
     found = found if args.all else found[-1:]
     if args.json:
         print(json.dumps(found, indent=1))
