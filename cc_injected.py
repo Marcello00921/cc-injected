@@ -16,6 +16,7 @@ Only the standard library. Nothing is sent anywhere and nothing is written.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -267,6 +268,21 @@ def main(argv=None) -> int:
         print("no injected text stored in " + (paths[0] if len(paths) == 1 else f"{len(paths)} transcripts"), file=sys.stderr)
         return 1
 
+    try:
+        status = write_output(args, paths, per_file, messages)
+        # Buffered output can first hit the closed pipe during interpreter shutdown.
+        sys.stdout.flush()
+        return status
+    except OSError as error:
+        if not (isinstance(error, BrokenPipeError) or
+                (os.name == "nt" and error.errno == errno.EINVAL)):
+            raise
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
+
+
+def write_output(args, paths, per_file, messages):
     if args.json and args.all:
         print(json.dumps(all_rows(per_file)))
     elif args.json:

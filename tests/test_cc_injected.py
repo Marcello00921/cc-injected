@@ -182,5 +182,23 @@ class Output(Base):
         self.assertIn("\U0001f916", done.stdout.decode("utf-8"))
 
 
+class PipeTests(Base):
+    def test_show_stops_quietly_when_reader_closes(self):
+        path = self.write("sample.jsonl", [row("skill_listing", "sample line\n" * 40000)])
+        with subprocess.Popen(
+            [sys.executable, cc.__file__, path, "--show", "skill_listing"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            self.assertTrue(process.stdout.read(10))
+            process.stdout.close()
+            try:
+                process.wait(timeout=15)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            self.assertEqual(process.stderr.read(), b"")
+            self.assertEqual(process.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
